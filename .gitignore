@@ -1,0 +1,14 @@
+node_modules/
+.next/
+data/*.db*
+*.tsbuildinfo
+.DS_Store
+apps/web/next-env.d.ts
+
+dist/
+.env*
+.dev.vars*
+.wrangler/
+*.db*
+
+apps/web/AGENTS.md
