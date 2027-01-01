@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import type { Trace, AttributionResult } from "../../../packages/schema/index.ts";
 import { methodology, preview, replay, scoreTrace, weights } from "../../../packages/scorer/index.ts";
+import { analyzeRobustness } from "../../../packages/scorer/robustness.ts";
+import { scorerSession } from "../../../scripts/scorer-session.ts";
 import { Playground, type Sandbox } from "./sandbox";
 import { Lineage, signed, tag } from "./lineage";
 
@@ -209,8 +211,52 @@ function Method() {
       <h3>Pending edits</h3>
       <p>
         Preview reassigns the last measured gain as if later edits had been included. Recorded attribution
-        stays unchanged until another evaluation. The demo scores are illustrative rubric results.
+        stays unchanged until another evaluation. The research example uses illustrative rubric results.
+        The coding trace uses the pass rate of one focused regression test.
       </p>
+    </div>
+  );
+}
+
+function Robustness({ trace }: { trace: Trace }) {
+  const result = useMemo(() => analyzeRobustness(trace), [trace]);
+  const percent = (n: number) => n.toFixed(1) + "%";
+  return (
+    <div className="method">
+      <p>Recorded replay steps only. The analysis leaves the ledger and its defaults unchanged.</p>
+      {!result ? <p>Advance to a measured gain to compare attribution shares.</p> : (
+        <>
+          <p>
+            Each of {result.draws} seeded trials varies the intervention weights independently by
+            ±30% and samples decay uniformly from 0.70 to 0.98. Bands show the 5th to 95th
+            percentiles under those choices.
+          </p>
+          <p><strong>{percent(100 * result.orderStability)}</strong> of draws preserved the full rank order.</p>
+          <div className="robust-scroll" tabIndex={0} aria-label="Scrollable attribution comparison">
+            <table className="robust-table">
+              <thead>
+                <tr><th scope="col">Contributor</th><th scope="col">Default</th><th scope="col">Sensitivity band</th><th scope="col">Same rank</th><th scope="col">Shapley</th></tr>
+              </thead>
+              <tbody>
+                {result.rows.map((row) => (
+                  <tr key={row.actorId}>
+                    <th scope="row">{trace.actors.find((actor) => actor.id === row.actorId)?.name}</th>
+                    <td>{percent(row.baseline)}</td>
+                    <td>{percent(row.p05)}–{percent(row.p95)}</td>
+                    <td>{percent(100 * row.rankStability)}</td>
+                    <td>{percent(row.shapley)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The Shapley baseline divides each checkpoint’s gain among the distinct contributors
+            on its eligible paths. It assumes that the full group is needed for the observed gain.
+            The bands describe sensitivity to input settings. Causal effects remain unmeasured.
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -338,11 +384,13 @@ export default function Workbench({
   sandbox?: Sandbox;
   startOpen?: boolean;
 }) {
-  const [data, setData] = useState(initial),
+  const [live, setData] = useState(initial),
     [step, setStep] = useState(initial.events.length);
+  const [showRecordedRun, setShowRecordedRun] = useState(false);
+  const data = showRecordedRun ? scorerSession : live;
   const [playing, setPlaying] = useState(false),
     [selected, setSelected] = useState<string | null>(null);
-  const [modal, setModal] = useState<"method" | "edit" | "mcp" | null>(startOpen ? "mcp" : null),
+  const [modal, setModal] = useState<"method" | "edit" | "mcp" | "robustness" | null>(startOpen ? "mcp" : null),
     [project, setProject] = useState(true);
   const total = data.events.length;
   const trace = useMemo(() => replay(data, step), [data, step]);
@@ -361,7 +409,7 @@ export default function Workbench({
     return () => clearTimeout(timer);
   }, [playing, step, total]);
   useEffect(() => {
-    if (sandbox || modal || playing) return;
+    if (sandbox || modal || playing || showRecordedRun) return;
     let cancelled = false;
     const timer = setInterval(async () => {
       if (document.hidden) return;
@@ -382,7 +430,7 @@ export default function Workbench({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [total, modal, playing, sandbox]);
+  }, [total, modal, playing, sandbox, showRecordedRun]);
   function move(n: number) {
     setStep(n);
     setSelected(null);
@@ -392,7 +440,7 @@ export default function Workbench({
     setSelected(id);
     setPlaying(false);
   }
-  function open(m: "edit" | "method" | "mcp") {
+  function open(m: "edit" | "method" | "mcp" | "robustness") {
     setPlaying(false);
     setModal(m);
   }
@@ -429,13 +477,28 @@ export default function Workbench({
             <BookOpen size={17} />
             <span>Methodology</span>
           </button>
-          <button className="primary" onClick={() => open("edit")}>
+          <button className="primary" onClick={() => open("edit")} disabled={showRecordedRun}>
             <Plus size={18} />
             Log Human Edit
           </button>
         </div>
       </header>
       <main className="wrap">
+        <div className="trace-controls">
+          <label>
+            Trace
+            <select value={showRecordedRun ? "recorded" : "synthetic"} onChange={(event) => {
+              const recorded = event.target.value === "recorded";
+              setShowRecordedRun(recorded);
+              move(recorded ? scorerSession.events.length : live.events.length);
+            }}>
+              <option value="synthetic">Synthetic research audit</option>
+              <option value="recorded">Recorded coding session</option>
+            </select>
+          </label>
+          <button className="secondary" onClick={() => open("robustness")}>Attribution sensitivity</button>
+        </div>
+        {showRecordedRun && <p className="trace-context">Read-only coding trace · 1 Jan 2027 · Score = pass rate of one regression test</p>}
         <div className="title-line">
           <h1>{title}</h1>
           <div className="score-pill" aria-label="Baseline to final score">
@@ -445,7 +508,7 @@ export default function Workbench({
             <span>({signed(ledger.totalGain)})</span>
           </div>
         </div>
-        {sandbox && (
+        {sandbox && !showRecordedRun && (
           <div className="guide">
             <button
               onClick={() => {
@@ -543,7 +606,7 @@ export default function Workbench({
               ? "MCP sandbox"
               : modal === "method"
                 ? "Attribution methodology"
-                : "Log Human Edit"
+                : modal === "robustness" ? "Attribution sensitivity" : "Log Human Edit"
           }
           close={() => setModal(null)}
         >
@@ -559,6 +622,8 @@ export default function Workbench({
             />
           ) : modal === "method" ? (
             <Method />
+          ) : modal === "robustness" ? (
+            <Robustness trace={trace} />
           ) : (
             <EditForm
               sandbox={sandbox}

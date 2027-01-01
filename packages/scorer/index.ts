@@ -2,13 +2,18 @@ import type { Trace, TraceEvent, AttributionResult } from "../schema/index.ts";
 
 export const methodology =
   "Heuristic DAG credit propagation (marginal delta + ancestor path weighting). Not a counterfactual causal proof.";
-export const weights = {
+export const weights = Object.freeze({
   constraint_injection: 4,
   human_edit: 3.5,
   human_critique: 2.5,
   branch_prune: 2,
   agent_draft: 1,
   evaluation: 0,
+});
+export const defaultDecay = 0.9;
+export type ScoringOptions = {
+  weights?: Partial<Record<TraceEvent["type"], number>>;
+  decay?: number;
 };
 const reasons = {
   constraint_injection: "Set a constraint that shaped the accepted work.",
@@ -78,7 +83,13 @@ export function preview(trace: Trace): Trace | null {
   };
 }
 
-export function scoreTrace(trace: Trace): AttributionResult {
+export function scoreTrace(trace: Trace, options: ScoringOptions = {}): AttributionResult {
+  const decay = options.decay ?? defaultDecay;
+  const eventWeights = { ...weights, ...options.weights };
+  if (!Number.isFinite(decay) || decay < 0 || decay > 1)
+    throw new RangeError("Decay must be between 0 and 1");
+  if (Object.values(eventWeights).some((weight) => !Number.isFinite(weight) || weight < 0))
+    throw new RangeError("Weights must be finite and nonnegative");
   const { actors, session } = trace;
   const events = ordered(trace);
   const nodes = new Map(events.map((e) => [e.id, e]));
@@ -130,14 +141,14 @@ export function scoreTrace(trace: Trace): AttributionResult {
         mass = flow.get(e.id);
       if (!mass || impacts[e.id].isDeadEnd) continue;
       if (e !== end && e.scoreAfter !== undefined && e.type === "evaluation") continue;
-      const value = mass * weights[e.type];
+      const value = mass * eventWeights[e.type];
       if (value) {
         points.set(e.id, value);
         total += value;
       }
       if (e.type === "branch_prune" || (e !== end && e.scoreAfter !== undefined)) continue;
       const parents = e.parentIds.filter((id) => !impacts[id].isDeadEnd);
-      for (const id of parents) flow.set(id, (flow.get(id) ?? 0) + (mass * 0.9) / parents.length);
+      for (const id of parents) flow.set(id, (flow.get(id) ?? 0) + (mass * decay) / parents.length);
     }
     for (const [id, value] of points) impacts[id].propagatedCredit += (gain * value) / total;
   }

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { Trace, TraceEvent } from "../schema/index.ts";
 import { AttributionResult } from "../schema/index.ts";
 import { scoreTrace, preview, replay } from "./index.ts";
+import { analyzeRobustness, shapleyBaseline } from "./robustness.ts";
+import { scorerSession } from "../../scripts/scorer-session.ts";
 
 const event = (
   id: string,
@@ -71,6 +73,42 @@ test("replay has no future credit and preview leaves the recorded evaluation int
 test("invalid ancestry is rejected", () => {
   for (const parent of ["x", "missing"])
     assert.throws(() => scoreTrace({ ...trace, events: [event("x", "human_edit", [parent])] }));
+});
+
+test("scoring accepts zero decay without changing recorded defaults", () => {
+  const before = scoreTrace(trace);
+  const isolated = Reflect.apply(scoreTrace, null, [trace, { decay: 0 }]);
+  assert.equal(isolated.eventImpacts.b.propagatedCredit, 0);
+  assert.deepEqual(scoreTrace(trace), before);
+});
+
+test("fixed trial draws produce reproducible bands and preserve the default ledger", () => {
+  const recorded = scoreTrace(trace);
+  const analysis = analyzeRobustness(trace)!;
+  assert.equal(analysis.draws, 200);
+  assert.ok(analysis.orderStability >= 0 && analysis.orderStability <= 1);
+  assert.ok(analysis.rows.some((row) => row.p05 < row.p95));
+  assert.deepEqual(analyzeRobustness(trace), analysis);
+  assert.deepEqual(scoreTrace(trace), recorded);
+  assert.equal(analyzeRobustness(replay(trace, 3)), null);
+  assert.throws(() => scoreTrace(trace, { decay: NaN }), RangeError);
+});
+
+test("Shapley shares split observed gain over actor coalitions, excluding earlier checkpoints", () => {
+  const events = [
+    event("a1", "human_edit", []), event("b1", "agent_draft", ["a1"]),
+    event("a2", "human_edit", ["b1"]), event("p1", "evaluation", ["a2"], 62),
+    event("b2", "agent_draft", ["p1"]), event("p2", "evaluation", ["b2"], 88),
+  ];
+  const shares = shapleyBaseline({ ...trace, events });
+  assert.ok(Math.abs(shares.get("a")! - 100 * 10 / 46) < 1e-8);
+  assert.ok(Math.abs(shares.get("a")! + shares.get("b")! - 100) < 1e-8);
+});
+
+test("recorded coding session replays the failed and passing check in order", () => {
+  assert.equal(replay(scorerSession, 3).session.finalScore, 0);
+  assert.equal(replay(scorerSession, 5).session.finalScore, 100);
+  assert.equal(scoreTrace(scorerSession).totalGain, 100);
 });
 
 test("a retained but unevaluated sibling protects shared ancestry from a prune", () => {

@@ -8,6 +8,34 @@ ContribTrace records decisions in human–AI research projects as a directed acy
 
 ![A researcher spots donor leakage and an engineer cancels a parameter sweep. The discarded branch earns zero points and the decision to stop it earns 6.39.](docs/replay.gif)
 
+```mermaid
+flowchart LR
+  Browser["Browser workbench"] --> HTTP["Streamable HTTP"]
+  Client["MCP client"] --> HTTP
+  Client --> Stdio["Local stdio"]
+  HTTP --> Zod["Zod tool contracts"]
+  Stdio --> Zod
+  Zod --> D1["D1 · revision-checked writes"]
+  Zod --> SQLite["SQLite · write transactions"]
+  D1 --> DAG["Deterministic DAG scorer"]
+  SQLite --> DAG
+  DAG --> Replay["Replay, credit and sensitivity"]
+```
+
+### Engineering highlights
+
+- **13 automated tests** across scoring, local SQLite/MCP and hosted sandbox behavior. Run `npm test`.
+- **Guest isolation** uses a distinct session handle per visitor. The server rejects a reference to a private event from another guest session. Guest handles expire after one hour.
+- **409 ms p95** for end-to-end sandbox reads after deployment on 1 Jan 2027. One client made 30 serial `list_session_events` calls after 5 warmups. Session setup and writes were excluded. Run `node scripts/benchmark-sandbox.mjs` to reproduce the protocol.
+
+Select **Recorded coding session** to replay the zero-decay regression check from an actual Codex session. The researcher’s requirement, code change and before/after test outcomes were curated into five read-only events. The 0 → 100 score is the pass rate of **one test**. See [capture notes](docs/scorer-session.md).
+
+Select **Attribution sensitivity** to see the central 90% range and rank stability across 200 seeded trials. Each trial varies intervention weights independently by ±30% and samples decay from 0.70–0.98. The **Shapley baseline** uses a separate, explicit coalition game. Each positive evaluation gain is unlocked by the full set of distinct contributors on eligible ancestor paths. In a random ordering, each is equally likely to complete that set, giving an exact Shapley split; these values add across checkpoints. The ranges describe sensitivity to model settings. Neither calculation estimates causal effects.
+
+### Capture a workflow
+
+Run `node scripts/capture-example.ts` to try a real local check through MCP. The adapter logs an intervention, runs the check, and records its measured result on the returned event ID. The example uses a disposable SQLite database and transmits a summary and pass/fail score to local stdio. See [the TypeScript adapter](packages/mcp-server/capture.ts) to wrap another workflow. An execution error leaves the intervention pending, so review the trace before rerunning.
+
 ## Try the live sandbox
 
 Open the [MCP sandbox](https://contribtrace.uniquevale128.chatgpt.site/try) and select **Run all four tools**. It reads the nine-event trace, adds an edit, records an illustrative score of 92 and returns the ledger. Close the panel to see the new events in the graph. To inspect individual requests, expand **Run a single tool** and edit the JSON.

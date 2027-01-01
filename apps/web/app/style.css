@@ -1103,3 +1103,19 @@ textarea {
   display: block;
   margin-bottom: 5px;
 }
+
+.trace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 4px 0 16px;
+}
+.trace-controls label { display: grid; gap: 6px; font-size: .875rem; }
+.trace-controls select { width: min(250px, 78vw); }
+.trace-context { margin: 0 0 8px; font-size: .875rem; color: var(--muted, #adb5ca); }
+.robust-scroll { overflow-x: auto; margin: 16px 0; }
+.robust-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; }
+.robust-table :is(th, td) { padding: 10px 8px; border-bottom: 1px solid #353948; }
+.robust-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+button:disabled { opacity: .5; cursor: default; }
